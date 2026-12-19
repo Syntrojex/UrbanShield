@@ -8,6 +8,7 @@
 #include "../index/BST.h"
 #include "../index/HashMap.h"
 #include "../index/MaxHeap.h"
+#include "../graph/Graph.h"
 
 using namespace std;
 
@@ -23,6 +24,7 @@ private:
     BST<int, Incident*> incidents;
     HashMap<int, Incident*> incidentIndex;
     MaxHeap<Incident*, IncidentBetter> pending;
+    Graph graph;
 
     static string trim(const string& s);
     static bool parseInt(const string& s, int& value, int minV, int maxV);
@@ -35,13 +37,14 @@ private:
     static void printIncidentKey(const int& id, void* ctx);
     void loadJunctions(const string& filename);
     void loadIncidents(const string& filename);
+    void loadRoads(const string& filename);
     void executeScript(const string& filename);
     void executeCommand(const string& line, int lineNo);
     void closeIncident(Incident* incident);
 public:
     CityGrid() = default;
     void run(const string& junctionFile, const string& incidentFile,
-             const string& scriptFile);
+             const string& roadsFile, const string& scriptFile);
 };
 
 #endif

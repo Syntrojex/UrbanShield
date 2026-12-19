@@ -66,7 +66,7 @@ void CityGrid::loadJunctions(const string& filename) {
         else if (!validType(f[2])) reason="invalid type";
         else if (junctions.find(id)) reason="duplicate junction ID";
         if (!reason.empty()) { cout<<"ERROR "<<filename<<":"<<lineNo<<": "<<reason<<"\n"; ++rejected; }
-        else { junctions.insert(id,Junction(id,f[1],f[2])); ++accepted; }
+        else { Junction j(id,f[1],f[2]); j.vertexIndex = graph.addVertex(id); junctions.insert(id,j); ++accepted; }
     }
     cout<<"LOAD "<<filename<<": "<<accepted<<" accepted, "<<rejected<<" rejected\n";
 }
@@ -94,6 +94,35 @@ void CityGrid::loadIncidents(const string& filename) {
     }
     cout<<"LOAD "<<filename<<": "<<accepted<<" accepted, "<<rejected<<" rejected\n";
 }
+void CityGrid::loadRoads(const string& filename) {
+    ifstream in(filename.c_str());
+    string line; int lineNo = 0, accepted = 0, rejected = 0;
+    while (getline(in, line)) {
+        ++lineNo;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (trim(line).empty()) continue;
+        string f[3]; int n = split(line, '|', f, 3);
+        string reason; int a = 0, b = 0;
+        if (n != 2) reason = "wrong field count";
+        else if (!parseInt(f[0], a, 1, 999999999)) reason = "invalid junction ID";
+        else if (!parseInt(f[1], b, 1, 999999999)) reason = "invalid junction ID";
+        else if (a == b) reason = "same junction";
+        else if (!junctions.find(a)) reason = "junction " + to_string(a) + " not found";
+        else if (!junctions.find(b)) reason = "junction " + to_string(b) + " not found";
+        else {
+            int ai = junctions.find(a)->vertexIndex;
+            int bi = junctions.find(b)->vertexIndex;
+            if (graph.hasRoad(ai, bi)) reason = "duplicate road";
+            else { graph.addRoad(ai, bi); ++accepted; }
+        }
+        if (!reason.empty()) {
+            cout << "ERROR " << filename << ":" << lineNo << ": " << reason << "\n";
+            ++rejected;
+        }
+    }
+    cout << "LOAD " << filename << ": " << accepted << " accepted, " << rejected << " rejected\n";
+}
+
 void CityGrid::closeIncident(Incident* p) {
     if (!p) return;
     if (p->status=="PENDING") pending.removeByID(p->id);
@@ -109,7 +138,7 @@ void CityGrid::executeCommand(const string& raw, int lineNo) {
     auto countCheck=[&](int expected){ if(n!=expected || tooMany){ error("wrong argument count"); return false;} return true; };
     auto getId=[&](const string& s,int& v,const string& why){ if(!parseInt(s,v,1,999999999)){error(why);return false;}return true; };
 
-    const char* known[]={"CITY_ADD","CITY_FIND","CITY_LIST","CITY_PREORDER","INC_REPORT","INC_FIND","INC_LIST","INC_PREORDER","INC_CLOSE","REQUEST","PRIORITY_NEXT","PRIORITY_SERVE","PRIORITY_COUNT","HASH_STATS"};
+    const char* known[]={"CITY_ADD","CITY_FIND","CITY_LIST","CITY_PREORDER","INC_REPORT","INC_FIND","INC_LIST","INC_PREORDER","INC_CLOSE","REQUEST","PRIORITY_NEXT","PRIORITY_SERVE","PRIORITY_COUNT","HASH_STATS","ROAD_ADD","ROAD_REMOVE","ROAD_LIST","GRAPH_STATS","BFS","DFS","ROUTE","WITHIN","COMPONENTS","CYCLE","NEAREST","DISPATCH_NEXT"};
     bool knownCmd=false; for(const char* k:known) if(cmd==k) knownCmd=true;
     if(!knownCmd){ error("unknown command "+cmd); return; }
 
@@ -119,7 +148,7 @@ void CityGrid::executeCommand(const string& raw, int lineNo) {
         if(a[1].find('|')!=string::npos || a[1].empty()){error("invalid name");return;}
         if(!validType(a[2])){error("invalid type");return;}
         if(junctions.find(id)){error("duplicate junction ID");return;}
-        junctions.insert(id,Junction(id,a[1],a[2])); cout<<"JUNCTION ADDED "<<id<<"\n"; return;
+        Junction j(id,a[1],a[2]); j.vertexIndex = graph.addVertex(id); junctions.insert(id,j); cout<<"JUNCTION ADDED "<<id<<"\n"; return;
     }
     if(cmd=="CITY_FIND"){
         if(!countCheck(1)) return; int id; if(!getId(a[0],id,"invalid junction ID")) return;
@@ -195,6 +224,218 @@ void CityGrid::executeCommand(const string& raw, int lineNo) {
         if(!countCheck(0)) return;
         cout<<"HASH capacity="<<incidentIndex.getCapacity()<<" size="<<incidentIndex.size()<<"\n"; return;
     }
+
+    if (cmd == "GRAPH_STATS") {
+        if (!countCheck(0)) return;
+        cout << "GRAPH vertices=" << graph.getVertexCount() << " roads=" << graph.getRoadCount() << "\n";
+        return;
+    }
+    if (cmd == "CYCLE") {
+        if (!countCheck(0)) return;
+        cout << (graph.hasCycle() ? "CYCLE YES\n" : "CYCLE NO\n");
+        return;
+    }
+    if (cmd == "COMPONENTS") {
+        if (!countCheck(0)) return;
+        struct MemberNode { int id; MemberNode* next; MemberNode(int value) : id(value), next(NULL) {} };
+        struct Context {
+            int* labels;
+            MemberNode** heads;
+            MemberNode** tails;
+            int* order;
+            int orderCount;
+        };
+        int v = graph.getVertexCount();
+        int* labels = new int[v > 0 ? v : 1];
+        int total = graph.components(labels);
+        MemberNode** heads = new MemberNode*[total > 0 ? total : 1];
+        MemberNode** tails = new MemberNode*[total > 0 ? total : 1];
+        int* order = new int[total > 0 ? total : 1];
+        for (int i = 0; i < total; ++i) { heads[i] = NULL; tails[i] = NULL; }
+        Context context = { labels, heads, tails, order, 0 };
+        junctions.forEachInOrder([](const Junction& j, void* data) {
+            Context* c = (Context*)data;
+            int label = c->labels[j.vertexIndex];
+            if (c->heads[label] == NULL) c->order[c->orderCount++] = label;
+            MemberNode* node = new MemberNode(j.id);
+            if (c->heads[label] == NULL) c->heads[label] = node;
+            else c->tails[label]->next = node;
+            c->tails[label] = node;
+        }, &context);
+        cout << "COMPONENTS " << total << "\n";
+        for (int i = 0; i < context.orderCount; ++i) {
+            int label = order[i];
+            cout << "COMPONENT";
+            MemberNode* p = heads[label];
+            while (p) { cout << " " << p->id; p = p->next; }
+            cout << "\n";
+        }
+        for (int i = 0; i < total; ++i) {
+            MemberNode* p = heads[i];
+            while (p) { MemberNode* next = p->next; delete p; p = next; }
+        }
+        delete[] heads; delete[] tails; delete[] order; delete[] labels;
+        return;
+    }
+    if (cmd == "ROAD_ADD" || cmd == "ROAD_REMOVE") {
+        if (!countCheck(2)) return;
+        int aId, bId;
+        if (!getId(a[0], aId, "invalid junction ID")) return;
+        if (!getId(a[1], bId, "invalid junction ID")) return;
+        if (aId == bId) { error("same junction"); return; }
+        Junction* ja = junctions.find(aId);
+        if (!ja) { error("junction " + to_string(aId) + " not found"); return; }
+        Junction* jb = junctions.find(bId);
+        if (!jb) { error("junction " + to_string(bId) + " not found"); return; }
+        int ai = ja->vertexIndex, bi = jb->vertexIndex;
+        if (cmd == "ROAD_ADD") {
+            if (graph.hasRoad(ai, bi)) { error("duplicate road"); return; }
+            graph.addRoad(ai, bi); cout << "ROAD ADDED " << aId << " " << bId << "\n";
+        } else {
+            if (!graph.removeRoad(ai, bi)) { error("road " + to_string(aId) + " " + to_string(bId) + " not found"); return; }
+            cout << "ROAD REMOVED " << aId << " " << bId << "\n";
+        }
+        return;
+    }
+    if (cmd == "ROAD_LIST" || cmd == "BFS" || cmd == "DFS") {
+        if (!countCheck(1)) return;
+        int id;
+        if (!getId(a[0], id, "invalid junction ID")) return;
+        Junction* j = junctions.find(id);
+        if (!j) { error("junction " + to_string(id) + " not found"); return; }
+        int v = graph.getVertexCount();
+        int* result = new int[v > 0 ? v : 1];
+        int count = 0;
+        if (cmd == "ROAD_LIST") {
+            count = graph.getNeighbours(j->vertexIndex, result);
+            cout << "ROADS " << id << ":";
+            if (count == 0) cout << " NONE";
+            for (int i = 0; i < count; ++i) cout << " " << graph.getID(result[i]);
+            cout << "\n";
+        } else if (cmd == "DFS") {
+            count = graph.dfs(j->vertexIndex, result);
+            cout << "DFS " << id << ":";
+            for (int i = 0; i < count; ++i) cout << " " << graph.getID(result[i]);
+            cout << "\n";
+        } else {
+            int* hops = new int[v > 0 ? v : 1];
+            int* parent = new int[v > 0 ? v : 1];
+            count = graph.bfs(j->vertexIndex, result, hops, parent);
+            cout << "BFS " << id << ":";
+            for (int i = 0; i < count; ++i) cout << " " << graph.getID(result[i]);
+            cout << "\n";
+            delete[] hops; delete[] parent;
+        }
+        delete[] result;
+        return;
+    }
+    if (cmd == "ROUTE") {
+        if (!countCheck(2)) return;
+        int aId, bId;
+        if (!getId(a[0], aId, "invalid junction ID")) return;
+        if (!getId(a[1], bId, "invalid junction ID")) return;
+        Junction* ja = junctions.find(aId); Junction* jb = junctions.find(bId);
+        if (!ja) { error("junction " + to_string(aId) + " not found"); return; }
+        if (!jb) { error("junction " + to_string(bId) + " not found"); return; }
+        int v = graph.getVertexCount();
+        int* order = new int[v > 0 ? v : 1]; int* hops = new int[v > 0 ? v : 1]; int* parent = new int[v > 0 ? v : 1];
+        graph.bfs(ja->vertexIndex, order, hops, parent);
+        int target = jb->vertexIndex;
+        if (hops[target] < 0) cout << "ROUTE " << aId << " " << bId << ": UNREACHABLE\n";
+        else {
+            int* path = new int[v > 0 ? v : 1]; int count = 0;
+            for (int x = target; x != -1; x = parent[x]) { path[count++] = x; if (x == ja->vertexIndex) break; }
+            cout << "ROUTE " << aId << " " << bId << " hops=" << hops[target] << ":";
+            for (int i = count - 1; i >= 0; --i) cout << " " << graph.getID(path[i]);
+            cout << "\n"; delete[] path;
+        }
+        delete[] order; delete[] hops; delete[] parent;
+        return;
+    }
+    if (cmd == "WITHIN") {
+        if (!countCheck(2)) return;
+        int id, k;
+        if (!getId(a[0], id, "invalid junction ID")) return;
+        if (!parseInt(a[1], k, 0, 999999999)) { error("invalid hop count"); return; }
+        Junction* j = junctions.find(id);
+        if (!j) { error("junction " + to_string(id) + " not found"); return; }
+        int v = graph.getVertexCount(); int* order = new int[v > 0 ? v : 1];
+        int* hops = new int[v > 0 ? v : 1]; int* parent = new int[v > 0 ? v : 1];
+        graph.bfs(j->vertexIndex, order, hops, parent);
+        struct Context { int* hops; int k; int count; } context = { hops, k, 0 };
+        junctions.forEachInOrder([](const Junction& item, void* data) {
+            Context* c = (Context*)data;
+            if (c->hops[item.vertexIndex] >= 1 && c->hops[item.vertexIndex] <= c->k) ++c->count;
+        }, &context);
+        cout << "WITHIN " << id << " " << k << ":";
+        if (context.count == 0) cout << " NONE";
+        else {
+            struct PrintContext { int* hops; int k; } pc = { hops, k };
+            junctions.forEachInOrder([](const Junction& item, void* data) {
+                PrintContext* c = (PrintContext*)data;
+                if (c->hops[item.vertexIndex] >= 1 && c->hops[item.vertexIndex] <= c->k) cout << " " << item.id;
+            }, &pc);
+        }
+        cout << "\n";
+        delete[] order; delete[] hops; delete[] parent;
+        return;
+    }
+    if (cmd == "NEAREST") {
+        if (!countCheck(2)) return;
+        int id;
+        if (!getId(a[0], id, "invalid junction ID")) return;
+        if (!validType(a[1])) { error("invalid type"); return; }
+        Junction* start = junctions.find(id);
+        if (!start) { error("junction " + to_string(id) + " not found"); return; }
+        int v = graph.getVertexCount(); int* order = new int[v > 0 ? v : 1];
+        int* hops = new int[v > 0 ? v : 1]; int* parent = new int[v > 0 ? v : 1];
+        graph.bfs(start->vertexIndex, order, hops, parent);
+        struct BestContext { int* hops; string type; int best; } bestContext = { hops, a[1], -1 };
+        junctions.forEachInOrder([](const Junction& candidate, void* data) {
+            BestContext* c = (BestContext*)data;
+            int index = candidate.vertexIndex;
+            if (candidate.type == c->type && c->hops[index] >= 0) {
+                if (c->best == -1 || c->hops[index] < c->hops[c->best]) c->best = index;
+            }
+        }, &bestContext);
+        int best = bestContext.best;
+        cout << "NEAREST " << id << " " << a[1] << ":";
+        if (best == -1) cout << " NONE\n";
+        else cout << " " << graph.getID(best) << " hops=" << hops[best] << "\n";
+        delete[] order; delete[] hops; delete[] parent;
+        return;
+    }
+    if (cmd == "DISPATCH_NEXT") {
+        if (!countCheck(0)) return;
+        Incident* incident = pending.peek();
+        if (!incident) { cout << "NO PENDING INCIDENTS\n"; return; }
+        string type = incident->category == "MEDICAL" ? "HOSPITAL" : (incident->category == "FIRE" ? "FIRE" : "POLICE");
+        Junction* start = junctions.find(incident->junctionID);
+        int v = graph.getVertexCount(); int* order = new int[v > 0 ? v : 1];
+        int* hops = new int[v > 0 ? v : 1]; int* parent = new int[v > 0 ? v : 1];
+        graph.bfs(start->vertexIndex, order, hops, parent);
+        struct BestContext { int* hops; string type; int best; } bestContext = { hops, type, -1 };
+        junctions.forEachInOrder([](const Junction& candidate, void* data) {
+            BestContext* c = (BestContext*)data;
+            int index = candidate.vertexIndex;
+            if (candidate.type == c->type && c->hops[index] >= 0) {
+                if (c->best == -1 || c->hops[index] < c->hops[c->best]) c->best = index;
+            }
+        }, &bestContext);
+        int best = bestContext.best;
+        if (best == -1) cout << "NO UNIT " << incident->id << " " << type << "\n";
+        else {
+            int* path = new int[v > 0 ? v : 1]; int count = 0;
+            for (int x = best; x != -1; x = parent[x]) { path[count++] = x; if (x == start->vertexIndex) break; }
+            cout << "DISPATCHED " << incident->id << " unit=" << graph.getID(best) << " hops=" << hops[best] << " route:";
+            for (int i = count - 1; i >= 0; --i) cout << " " << graph.getID(path[i]);
+            cout << "\n";
+            pending.extractMax(); incidentIndex.erase(incident->id); incidents.erase(incident->id);
+            delete[] path;
+        }
+        delete[] order; delete[] hops; delete[] parent;
+        return;
+    }
 }
 void CityGrid::executeScript(const string& filename) {
     ifstream in(filename.c_str()); string line; int lineNo=0;
@@ -204,6 +445,6 @@ void CityGrid::executeScript(const string& filename) {
         cout<<"> "<<t<<"\n"; executeCommand(t,lineNo);
     }
 }
-void CityGrid::run(const string& jf,const string& inf,const string& sf) {
-    loadJunctions(jf); loadIncidents(inf); executeScript(sf);
+void CityGrid::run(const string& jf,const string& inf,const string& rf,const string& sf) {
+    loadJunctions(jf); loadIncidents(inf); loadRoads(rf); executeScript(sf);
 }
