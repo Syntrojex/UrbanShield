@@ -1,3 +1,5 @@
+
+using namespace std;
 #ifndef MAXHEAP_H
 #define MAXHEAP_H
 
@@ -31,7 +33,7 @@ private:
         delete[] data; data = a; capacity = nc;
     }
 public:
-    MaxHeap() : capacity(16), count(0), data(new T[16]), better(Better()) {}
+    MaxHeap() : data(new T[16]), capacity(16), count(0), better(Better()) {}
     ~MaxHeap() { delete[] data; }
     MaxHeap(const MaxHeap&) = delete;
     MaxHeap& operator=(const MaxHeap&) = delete;

@@ -1,3 +1,5 @@
+
+using namespace std;
 #ifndef BST_H
 #define BST_H
 
