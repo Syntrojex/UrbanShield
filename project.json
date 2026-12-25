@@ -1,9 +1,8 @@
 {
   "name": "Urban Shield",
   "version": "2.0.0",
-  "description": "A C++17 city road network and emergency dispatch management system using core data structures and graph algorithms.",
+  "description": "A C++ city road network and emergency dispatch management system using core data structures and graph algorithms.",
   "language": "C++",
-  "standard": "C++17",
   "projectType": "Console Application",
   "course": "Data Structures",
   "features": [
