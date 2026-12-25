@@ -46,6 +46,6 @@ All notable changes to **TGS CityGrid** are documented in this file.
 
 ---
 
-**Project:** TGS CityGrid  
+**Project:** Urban Shield  
 **Language:** C++  
 **Course:** Data Structures
