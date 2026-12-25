@@ -20,7 +20,6 @@ struct Incident {
           timestamp(tm), status("REPORTED") {}
 };
 
-// True when a has higher priority than b.
 inline bool higherPriority(const Incident* a, const Incident* b) {
     if (a->severity != b->severity) return a->severity > b->severity;
     if (a->timestamp != b->timestamp) return a->timestamp < b->timestamp;
