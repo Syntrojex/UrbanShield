@@ -1,4 +1,3 @@
-
 using namespace std;
 #ifndef BST_H
 #define BST_H
@@ -74,7 +73,6 @@ public:
         bool erased = false;
         V removedValue = V();
         root = eraseNode(root, key, erased, &removedValue);
-        // The BST owns pointer values. Delete the removed object exactly once.
         if (erased) delete removedValue;
         return erased;
     }
